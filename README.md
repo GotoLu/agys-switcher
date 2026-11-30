@@ -55,8 +55,8 @@ npm link
 | `agys add [alias] [--email]` | 发起 Google OAuth2 浏览器授权并添加新账号 |
 | `agys use [alias\|-] [--restart \| --no-restart]` | 切换账号（不填别名则交互选择并展示 5h/周额度；`-` 切回上一个账号） |
 | `agys save [alias] [--email]` | 将当前本机已登录的 Antigravity 账号加密保存为别名 |
-| `agys ls [--no-quota]` | 列出所有已保存账号及实时 5h/周额度（`--no-quota` 可跳过联网查询） |
-| `agys quota` | 查看所有已绑定 OAuth 账号的 5 小时与周额度详情 |
+| `agys ls [--no-quota] [-d\|--detail]` | 列出所有已保存账号及实时 5h/周额度与重置时间（`-d` 展开多组模型明细，`--no-quota` 跳过联网查询） |
+| `agys quota [--brief]` | 展开查看所有账号的多组模型额度明细与重置时间（`--brief` 仅显示摘要） |
 | `agys current` | 显示当前激活账号 |
 | `agys inspect` | 检查本机 Antigravity 凭证存储位置与登录状态摘要（不输出明文密钥） |
 | `agys rm [alias] [-y\|--yes]` | 删除指定账号快照 |

@@ -11,7 +11,13 @@ import {
   generatePkcePair,
 } from '../core/oauth.js';
 import { resolveAppPaths } from '../core/paths.js';
-import { formatPercent, formatResetCountdown, parseQuotaResponse } from '../core/quota.js';
+import {
+  formatPercent,
+  formatResetCountdown,
+  formatResetDisplay,
+  formatResetTime,
+  parseQuotaResponse,
+} from '../core/quota.js';
 import {
   AccountManager,
   decodeGoKeyringOAuth,
@@ -19,7 +25,7 @@ import {
   syncDesktopLoginUsername,
 } from '../core/snapshot.js';
 import type { KeychainAdapter, KeychainEntryMeta } from '../types.js';
-import { moveCursor } from '../ui/prompt.js';
+import { moveCursor, padVisibleEnd, stripAnsi, visibleWidth } from '../ui/prompt.js';
 
 class MemoryKeychainAdapter implements KeychainAdapter {
   private store = new Map<string, string>();
@@ -359,6 +365,51 @@ describe('Quota parser & formatters', () => {
     const nowMs = Date.parse('2026-11-24T08:00:00Z');
     assert.equal(formatResetCountdown(summary.fiveHourResetTime, nowMs), '2h0m');
     assert.equal(formatResetCountdown(summary.weeklyResetTime, nowMs), '2d0h');
+
+    // Same-day reset shows HH:mm; cross-day reset shows MM-DD HH:mm (Asia/Shanghai = UTC+8)
+    assert.equal(formatResetTime(summary.fiveHourResetTime, nowMs, 'Asia/Shanghai'), '18:00');
+    assert.equal(formatResetTime(summary.weeklyResetTime, nowMs, 'Asia/Shanghai'), '11-26 16:00');
+    assert.equal(formatResetDisplay(summary.fiveHourResetTime, nowMs, 'Asia/Shanghai'), '18:00 / 2h0m');
+    assert.equal(formatResetDisplay(summary.weeklyResetTime, nowMs, 'Asia/Shanghai'), '11-26 16:00 / 2d0h');
+
+    // Edge cases: expired, null, invalid
+    assert.equal(formatResetDisplay('2026-11-24T07:59:00Z', nowMs, 'Asia/Shanghai'), '即将重置');
+    assert.equal(formatResetDisplay(null, nowMs, 'Asia/Shanghai'), null);
+    assert.equal(formatResetDisplay('not-a-date', nowMs, 'Asia/Shanghai'), null);
+  });
+
+  it('preserves multiple model quota groups in parseQuotaResponse', () => {
+    const summary = parseQuotaResponse({
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            {
+              bucketId: 'gemini-5h',
+              displayName: 'Five Hour Limit',
+              remainingFraction: 0.75,
+              resetTime: '2026-11-24T10:00:00Z',
+            },
+          ],
+        },
+        {
+          displayName: 'Claude Models',
+          buckets: [
+            {
+              bucketId: 'claude-weekly',
+              displayName: 'Weekly Limit',
+              remainingFraction: 0.5,
+              resetTime: '2026-11-28T08:00:00Z',
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.equal(summary.groups.length, 2);
+    assert.equal(summary.groups[0].displayName, 'Gemini Models');
+    assert.equal(summary.groups[1].displayName, 'Claude Models');
+    assert.equal(summary.groups[1].buckets[0].remainingFraction, 0.5);
   });
 });
 
@@ -382,11 +433,19 @@ describe('OAuth helpers', () => {
   });
 });
 
-describe('moveCursor', () => {
+describe('moveCursor & alignment helpers', () => {
   it('wraps around cleanly at boundaries and handles empty list', () => {
     assert.equal(moveCursor(0, -1, 3), 2);
     assert.equal(moveCursor(2, 1, 3), 0);
     assert.equal(moveCursor(1, 1, 3), 2);
     assert.equal(moveCursor(0, 1, 0), 0);
+  });
+
+  it('computes visible width ignoring ANSI codes and pads CJK strings accurately', () => {
+    const colored = '\x1b[32m[当前]\x1b[0m';
+    assert.equal(stripAnsi(colored), '[当前]');
+    assert.equal(visibleWidth(colored), 6);
+    assert.equal(visibleWidth(padVisibleEnd(colored, 10)), 10);
+    assert.equal(padVisibleEnd('abc', 2), 'abc');
   });
 });

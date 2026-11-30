@@ -179,3 +179,61 @@ export function formatResetCountdown(iso: string | null, nowMs = Date.now()): st
   if (hours > 0) return `${hours}h${mins}m`;
   return `${mins}m`;
 }
+
+function getDateParts(
+  ms: number,
+  timeZone?: string,
+): { year: string; month: string; day: string; hour: string; minute: string } {
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = formatter.formatToParts(new Date(ms));
+  const lookup = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '00';
+  return {
+    year: lookup('year'),
+    month: lookup('month'),
+    day: lookup('day'),
+    hour: lookup('hour'),
+    minute: lookup('minute'),
+  };
+}
+
+export function formatResetTime(
+  iso: string | null,
+  nowMs = Date.now(),
+  timeZone?: string,
+): string | null {
+  if (!iso) return null;
+  const target = Date.parse(iso);
+  if (Number.isNaN(target)) return null;
+  if (target <= nowMs) return '即将重置';
+
+  const nowParts = getDateParts(nowMs, timeZone);
+  const targetParts = getDateParts(target, timeZone);
+  const isSameDay =
+    nowParts.year === targetParts.year &&
+    nowParts.month === targetParts.month &&
+    nowParts.day === targetParts.day;
+
+  const hhmm = `${targetParts.hour}:${targetParts.minute}`;
+  return isSameDay ? hhmm : `${targetParts.month}-${targetParts.day} ${hhmm}`;
+}
+
+export function formatResetDisplay(
+  iso: string | null,
+  nowMs = Date.now(),
+  timeZone?: string,
+): string | null {
+  const timeStr = formatResetTime(iso, nowMs, timeZone);
+  if (!timeStr) return null;
+  if (timeStr === '即将重置') return timeStr;
+  const countdown = formatResetCountdown(iso, nowMs);
+  return countdown && countdown !== '即将重置' ? `${timeStr} / ${countdown}` : timeStr;
+}

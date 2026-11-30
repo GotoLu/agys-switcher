@@ -66,10 +66,12 @@ agys use -
 agys save
 agys save pro1 --email your@example.com
 
-# List accounts and inspect quotas
+# List accounts and inspect quotas (with reset times & per-model details)
 agys ls
+agys ls --detail
 agys ls --no-quota
 agys quota
+agys quota --brief
 agys current
 
 # Inspect local Antigravity credential paths (redacted, never prints raw tokens)

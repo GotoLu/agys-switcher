@@ -12,6 +12,38 @@ export const style = {
   cyan: (s: string) => (useColor ? `\x1b[36m${s}\x1b[0m` : s),
 };
 
+const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_PATTERN, '');
+}
+
+/**
+ * Computes approximate terminal cell width (ASCII = 1, CJK/fullwidth = 2).
+ */
+export function visibleWidth(text: string): number {
+  const plain = stripAnsi(text);
+  let width = 0;
+  for (const ch of plain) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isWide =
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe10 && code <= 0xfe6f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6);
+    width += isWide ? 2 : 1;
+  }
+  return width;
+}
+
+export function padVisibleEnd(text: string, targetWidth: number): string {
+  const gap = targetWidth - visibleWidth(text);
+  return gap > 0 ? `${text}${' '.repeat(gap)}` : text;
+}
+
 export interface SelectOption<T> {
   label: string;
   hint?: string;

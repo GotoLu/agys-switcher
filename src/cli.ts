@@ -11,14 +11,24 @@ import {
 } from './core/process.js';
 import {
   type AccountQuotaSummary,
+  type QuotaGroup,
   fetchAccountQuota,
   formatPercent,
-  formatResetCountdown,
+  formatResetDisplay,
   refreshOAuthTokenIfNeeded,
 } from './core/quota.js';
 import { AccountManager, MissingKeychainBindingError } from './core/snapshot.js';
 import type { AccountMeta } from './types.js';
-import { askText, confirm, isInteractiveTty, selectOption, style, waitForEnter } from './ui/prompt.js';
+import {
+  askText,
+  confirm,
+  isInteractiveTty,
+  padVisibleEnd,
+  selectOption,
+  style,
+  visibleWidth,
+  waitForEnter,
+} from './ui/prompt.js';
 
 function printHelp(): void {
   console.log(`${style.bold('agy-account (agys)')} -- Antigravity 客户端 & agy CLI 本地多账号切换器
@@ -29,8 +39,9 @@ ${style.bold('用法:')}
   agys save [alias] [--email]  将当前已登录账号加密保存为别名
   agys use [alias|-] [--restart | --no-restart]
                                切换到指定账号（不填则交互选择并显示 5h/周额度）
-  agys ls [--no-quota]         列出所有已保存账号及实时 5 小时/周额度
-  agys quota                   查看所有已绑定 OAuth 账号的 5 小时/周额度详情
+  agys ls [--no-quota] [-d|--detail]
+                               列出所有已保存账号及实时 5 小时/周额度（-d 展开模型明细）
+  agys quota [--brief]         查看所有账号的多组模型额度明细（--brief 仅显示摘要）
   agys current                 显示当前激活账号
   agys inspect                 检查本机凭证存储位置与当前登录状态（不输出密钥）
   agys rm [alias] [-y|--yes]   删除指定账号快照
@@ -101,24 +112,100 @@ function colorizeFraction(fraction: number | null, text: string): string {
   return style.red(text);
 }
 
-function formatQuotaInline(result: QuotaLookupResult | undefined, includeReset = false): string {
+interface QuotaInlineColumns {
+  fiveHourCol: string;
+  weeklyCol: string;
+  fallback?: string;
+}
+
+function buildQuotaColumns(
+  result: QuotaLookupResult | undefined,
+  includeReset = true,
+): QuotaInlineColumns {
   if (!result || result.status === 'no-oauth') {
-    return style.yellow('未绑定 OAuth');
+    return { fiveHourCol: '', weeklyCol: '', fallback: style.yellow('未绑定 OAuth') };
   }
   if (result.status === 'error') {
-    return style.red(`额度查询失败(${result.message})`);
+    return { fiveHourCol: '', weeklyCol: '', fallback: style.red(`额度查询失败(${result.message})`) };
   }
 
   const { fiveHourRemaining, fiveHourResetTime, weeklyRemaining, weeklyResetTime } = result.summary;
-  const h5Pct = colorizeFraction(fiveHourRemaining, formatPercent(fiveHourRemaining));
-  const wkPct = colorizeFraction(weeklyRemaining, formatPercent(weeklyRemaining));
+  const h5PctRaw = formatPercent(fiveHourRemaining).padStart(4);
+  const wkPctRaw = formatPercent(weeklyRemaining).padStart(4);
+  const h5Pct = colorizeFraction(fiveHourRemaining, h5PctRaw);
+  const wkPct = colorizeFraction(weeklyRemaining, wkPctRaw);
 
-  const h5Reset = includeReset ? formatResetCountdown(fiveHourResetTime) : null;
-  const wkReset = includeReset ? formatResetCountdown(weeklyResetTime) : null;
+  const h5Reset = includeReset ? formatResetDisplay(fiveHourResetTime) : null;
+  const wkReset = includeReset ? formatResetDisplay(weeklyResetTime) : null;
 
-  const h5Str = h5Reset ? `5h: ${h5Pct}(${h5Reset})` : `5h: ${h5Pct}`;
-  const wkStr = wkReset ? `周: ${wkPct}(${wkReset})` : `周: ${wkPct}`;
-  return `${h5Str} | ${wkStr}`;
+  const fiveHourCol = h5Reset ? `5h: ${h5Pct} (${h5Reset})` : `5h: ${h5Pct}`;
+  const weeklyCol = wkReset ? `周: ${wkPct} (${wkReset})` : `周: ${wkPct}`;
+  return { fiveHourCol, weeklyCol };
+}
+
+function formatAlignedQuotaMap(
+  accounts: AccountMeta[],
+  quotas: Map<string, QuotaLookupResult>,
+  includeReset = true,
+): Map<string, string> {
+  const partsMap = new Map<string, QuotaInlineColumns>();
+  let maxFiveHourWidth = 0;
+
+  for (const acc of accounts) {
+    const cols = buildQuotaColumns(quotas.get(acc.alias), includeReset);
+    partsMap.set(acc.alias, cols);
+    if (!cols.fallback) {
+      maxFiveHourWidth = Math.max(maxFiveHourWidth, visibleWidth(cols.fiveHourCol));
+    }
+  }
+
+  const formatted = new Map<string, string>();
+  for (const acc of accounts) {
+    const cols = partsMap.get(acc.alias)!;
+    if (cols.fallback) {
+      formatted.set(acc.alias, cols.fallback);
+    } else {
+      formatted.set(
+        acc.alias,
+        `${padVisibleEnd(cols.fiveHourCol, maxFiveHourWidth)} | ${cols.weeklyCol}`,
+      );
+    }
+  }
+  return formatted;
+}
+
+function printQuotaGroupDetails(groups: QuotaGroup[]): void {
+  if (groups.length === 0) {
+    console.log(style.dim('      (无模型分组额度明细)'));
+    return;
+  }
+
+  const allBuckets = groups.flatMap((g) => g.buckets);
+  const maxBucketNameWidth = Math.max(
+    ...allBuckets.map((b) => visibleWidth(b.displayName || b.bucketId || 'Unknown')),
+    12,
+  );
+
+  groups.forEach((group, groupIdx) => {
+    const isLastGroup = groupIdx === groups.length - 1;
+    const branch = isLastGroup ? '└─' : '├─';
+    const childPrefix = isLastGroup ? '   ' : '│  ';
+    console.log(`      ${style.dim(branch)} ${style.bold(group.displayName)}`);
+
+    if (group.buckets.length === 0) {
+      console.log(`      ${style.dim(`${childPrefix}  (无额度项)`)}`);
+      return;
+    }
+
+    for (const bucket of group.buckets) {
+      const name = padVisibleEnd(bucket.displayName || bucket.bucketId || 'Unknown', maxBucketNameWidth);
+      const pctRaw = formatPercent(bucket.remainingFraction).padStart(4);
+      const pct = colorizeFraction(bucket.remainingFraction, pctRaw);
+      const reset = formatResetDisplay(bucket.resetTime);
+      const resetText = reset ? `  (${reset})` : '';
+      console.log(`      ${style.dim(childPrefix)}  ${style.cyan('•')} ${name}  ${pct}${resetText}`);
+    }
+  });
 }
 
 function printInspect(manager: AccountManager): void {
@@ -150,7 +237,12 @@ function printInspect(manager: AccountManager): void {
   console.log(`\nAntigravity Desktop 运行中: ${running ? style.green('是') : '否'}\n`);
 }
 
-async function printList(manager: AccountManager, withQuota = true): Promise<void> {
+async function printList(
+  manager: AccountManager,
+  options: { withQuota?: boolean; detail?: boolean } = {},
+): Promise<void> {
+  const withQuota = options.withQuota ?? true;
+  const detail = Boolean(options.detail) && withQuota;
   const { activeAlias, previousAlias, accounts } = manager.list();
   if (accounts.length === 0) {
     console.log(style.yellow('\n暂无已保存的账号。请选择「添加新账号 (OAuth)」或「保存当前账号」。'));
@@ -163,27 +255,42 @@ async function printList(manager: AccountManager, withQuota = true): Promise<voi
     quotas = await fetchQuotasForAccounts(manager, accounts);
   }
 
-  const maxAliasLen = Math.max(...accounts.map((a) => a.alias.length), 6);
-  console.log(style.bold('\n已保存的账号:'));
+  const maxAliasWidth = Math.max(...accounts.map((a) => visibleWidth(a.alias)), 6);
+  const maxEmailWidth = Math.max(
+    ...accounts.map((a) => visibleWidth(a.email ?? '(未备注邮箱)')),
+    16,
+  );
+  const alignedQuotaMap = withQuota ? formatAlignedQuotaMap(accounts, quotas, true) : new Map<string, string>();
+
+  console.log(style.bold(detail ? '\n已保存的账号（含模型额度明细）:' : '\n已保存的账号:'));
   for (const acc of accounts) {
     const isActive = acc.alias === activeAlias;
     const isPrev = acc.alias === previousAlias;
     const marker = isActive ? style.green('●') : isPrev ? style.yellow('○') : ' ';
-    const aliasText = isActive
-      ? style.cyan(style.bold(acc.alias.padEnd(maxAliasLen)))
-      : acc.alias.padEnd(maxAliasLen);
-    const emailText = (acc.email ?? '(未备注邮箱)').padEnd(24);
+    const aliasPadded = padVisibleEnd(acc.alias, maxAliasWidth);
+    const aliasText = isActive ? style.cyan(style.bold(aliasPadded)) : aliasPadded;
+    const emailText = padVisibleEnd(acc.email ?? '(未备注邮箱)', maxEmailWidth);
     const tag = isActive
       ? style.green('[当前]')
       : isPrev
         ? style.yellow('[上次]')
         : '      ';
-    const quotaText = withQuota
-      ? `  ${formatQuotaInline(quotas.get(acc.alias), true)}`
-      : '';
-    console.log(`  ${marker} ${aliasText}  ${emailText} ${tag}${quotaText}  [${formatShortTime(acc.updatedAt)}]`);
+    const tailText = withQuota
+      ? `  ${alignedQuotaMap.get(acc.alias) ?? ''}`
+      : `  [${formatShortTime(acc.updatedAt)}]`;
+    console.log(`  ${marker} ${aliasText}  ${emailText}  ${tag}${tailText}`);
+
+    if (detail) {
+      const result = quotas.get(acc.alias);
+      if (result?.status === 'ok') {
+        printQuotaGroupDetails(result.summary.groups);
+      }
+      console.log('');
+    }
   }
-  console.log('');
+  if (!detail) {
+    console.log('');
+  }
 }
 
 async function handleSave(manager: AccountManager, aliasArg?: string, emailArg?: string): Promise<boolean> {
@@ -334,6 +441,12 @@ async function handleUse(
 
     process.stdout.write(style.cyan('\n正在查询各账号 5 小时与周额度...\n'));
     const quotas = await fetchQuotasForAccounts(manager, accounts);
+    const alignedQuotaMap = formatAlignedQuotaMap(accounts, quotas, true);
+    const maxAliasWidth = Math.max(...accounts.map((a) => visibleWidth(a.alias)), 4);
+    const maxEmailWidth = Math.max(
+      ...accounts.map((a) => visibleWidth(a.email ?? '未备注邮箱')),
+      14,
+    );
 
     const defaultIndex = Math.max(
       0,
@@ -345,11 +458,12 @@ async function handleUse(
         const badges: string[] = [];
         if (acc.alias === activeAlias) badges.push('当前');
         if (acc.alias === previousAlias) badges.push('上次');
-        const badgeText = badges.length > 0 ? `[${badges.join('/')}] ` : '';
-        const quotaInline = formatQuotaInline(quotas.get(acc.alias), false);
+        const badgeText = padVisibleEnd(badges.length > 0 ? `[${badges.join('/')}]` : '', 6);
+        const emailText = padVisibleEnd(acc.email ?? '未备注邮箱', maxEmailWidth);
+        const quotaInline = alignedQuotaMap.get(acc.alias) ?? '';
         return {
-          label: acc.alias,
-          hint: `${badgeText}${acc.email ?? '未备注邮箱'} | ${quotaInline}`,
+          label: padVisibleEnd(acc.alias, maxAliasWidth),
+          hint: `${badgeText} ${emailText} | ${quotaInline}`,
           value: acc.alias,
         };
       }),
@@ -507,13 +621,14 @@ async function runInteractiveHome(manager: AccountManager): Promise<void> {
 
     console.log(`\n${style.bold('agy-account')} | ${header}`);
 
-    const action = await selectOption<'use' | 'add' | 'save' | 'ls' | 'inspect' | 'rm' | 'exit'>(
+    const action = await selectOption<'use' | 'add' | 'save' | 'ls' | 'quota' | 'inspect' | 'rm' | 'exit'>(
       '请选择操作',
       [
         { label: '切换账号', hint: `已保存 ${accounts.length} 个账号，含实时 5h/周额度`, value: 'use' },
         { label: '添加新账号 (OAuth)', hint: '打开浏览器完成 Google OAuth 授权并保存', value: 'add' },
         { label: '保存当前账号', hint: '将当前已登录状态直接保存为别名', value: 'save' },
         { label: '查看账号与额度', hint: '列出所有账号及 5 小时/周剩余额度', value: 'ls' },
+        { label: '查看模型额度明细', hint: '展开各账号所有模型分组的额度与重置时间', value: 'quota' },
         { label: '本机凭证测绘', hint: '检查 Keychain 与本地状态文件', value: 'inspect' },
         { label: '删除账号快照', hint: '移除指定本地快照', value: 'rm' },
         { label: '退出', value: 'exit' },
@@ -540,7 +655,10 @@ async function runInteractiveHome(manager: AccountManager): Promise<void> {
           shouldPause = await handleSave(manager);
           break;
         case 'ls':
-          await printList(manager, true);
+          await printList(manager, { withQuota: true, detail: false });
+          break;
+        case 'quota':
+          await printList(manager, { withQuota: true, detail: true });
           break;
         case 'inspect':
           printInspect(manager);
@@ -612,11 +730,17 @@ async function main(): Promise<void> {
 
     case 'ls':
     case 'list':
-      await printList(manager, !args.includes('--no-quota'));
+      await printList(manager, {
+        withQuota: !args.includes('--no-quota'),
+        detail: args.includes('--detail') || args.includes('-d'),
+      });
       break;
 
     case 'quota':
-      await printList(manager, true);
+      await printList(manager, {
+        withQuota: true,
+        detail: !args.includes('--brief'),
+      });
       break;
 
     case 'current': {

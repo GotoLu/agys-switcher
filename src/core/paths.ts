@@ -6,6 +6,7 @@ export interface AppPaths {
   vaultDir: string;
   profilesDir: string;
   indexFile: string;
+  desktopAppStorageFile: string;
   stateFiles: Array<{ key: string; path: string }>;
 }
 
@@ -16,6 +17,13 @@ export function resolveAppPaths(homeDir = os.homedir(), vaultDirOverride?: strin
     vaultDir,
     profilesDir: path.join(vaultDir, 'profiles'),
     indexFile: path.join(vaultDir, 'index.json'),
+    desktopAppStorageFile: path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'Antigravity',
+      'app_storage.json',
+    ),
     stateFiles: [
       {
         key: 'desktop-user-scope',

@@ -2,7 +2,13 @@
 import { MacOSKeychainAdapter } from './core/keychain.js';
 import { startGoogleOAuthLogin } from './core/oauth.js';
 import { resolveAppPaths } from './core/paths.js';
-import { isAntigravityDesktopRunning, restartAntigravityDesktop } from './core/process.js';
+import {
+  countRunningAgyCliProcesses,
+  isAntigravityDesktopRunning,
+  restartAntigravityDesktop,
+  startAntigravityDesktop,
+  stopAntigravityDesktop,
+} from './core/process.js';
 import {
   type AccountQuotaSummary,
   fetchAccountQuota,
@@ -331,7 +337,7 @@ async function handleUse(
 
     const defaultIndex = Math.max(
       0,
-      accounts.findIndex((a) => a.alias === previousAlias),
+      accounts.findIndex((a) => a.alias === activeAlias),
     );
     const chosen = await selectOption(
       '选择要切换的 Google AI Pro 账号',
@@ -357,9 +363,36 @@ async function handleUse(
     target = chosen;
   }
 
+  // Validate target exists before stopping any running desktop process.
+  const resolvedTarget = manager.resolveSwitchTarget(target);
+
+  const desktopWasRunning = isAntigravityDesktopRunning();
+  let shouldRestartDesktop = false;
+  if (desktopWasRunning) {
+    shouldRestartDesktop = Boolean(options.restart);
+    if (!options.restart && !options.noRestart && isInteractiveTty()) {
+      shouldRestartDesktop = await confirm(
+        '检测到 Antigravity Desktop 正在运行，是否先退出再切换凭证并重启（推荐，可避免旧进程回写 Keychain）？',
+        true,
+      );
+    }
+  }
+
+  let stoppedDesktop = false;
+  if (desktopWasRunning && shouldRestartDesktop) {
+    console.log('正在退出 Antigravity 桌面客户端以安全写入新凭证...');
+    const exited = stopAntigravityDesktop();
+    stoppedDesktop = true;
+    if (!exited) {
+      console.log(
+        style.yellow('⚠ Antigravity 桌面端进程退出超时，切换后如仍显示旧账号请手动彻底退出并重启。'),
+      );
+    }
+  }
+
   let switchedResult: ReturnType<AccountManager['use']>;
   try {
-    switchedResult = manager.use(target);
+    switchedResult = manager.use(resolvedTarget);
   } catch (err) {
     if (err instanceof MissingKeychainBindingError && isInteractiveTty()) {
       console.log(style.yellow(`\n⚠ ${err.message}`));
@@ -368,10 +401,16 @@ async function handleUse(
         true,
       );
       if (!bindNow) {
+        if (stoppedDesktop) {
+          startAntigravityDesktop();
+        }
         return true;
       }
       const bound = await bindClientKeychainInteractively(manager, err.alias, err.email);
       if (!bound) {
+        if (stoppedDesktop) {
+          startAntigravityDesktop();
+        }
         return true;
       }
       switchedResult = manager.use(err.alias);
@@ -388,20 +427,28 @@ async function handleUse(
     `${style.green('✔')} 已切换至账号 ${style.cyan(style.bold(switchedTo.alias))}${switchedTo.email ? ` (${switchedTo.email})` : ''}。`,
   );
 
-  if (isAntigravityDesktopRunning()) {
-    let shouldRestart = Boolean(options.restart);
-    if (!options.restart && !options.noRestart && isInteractiveTty()) {
-      shouldRestart = await confirm('检测到 Antigravity Desktop 正在运行，是否立即重启以加载新凭证？', true);
-    }
-    if (shouldRestart) {
-      console.log('正在重启 Antigravity 桌面客户端...');
-      restartAntigravityDesktop();
-      console.log(`${style.green('✔')} Antigravity 桌面客户端已重新启动。`);
-    } else {
-      console.log(style.yellow('提示: 请手动重启 Antigravity 桌面端（或加 --restart）以加载新凭证。'));
-    }
+  if (stoppedDesktop) {
+    console.log('正在重新启动 Antigravity 桌面客户端...');
+    startAntigravityDesktop();
+    console.log(`${style.green('✔')} Antigravity 桌面客户端已重新启动。`);
+  } else if (desktopWasRunning) {
+    console.log(
+      style.yellow(
+        '⚠ 未重启 Antigravity 桌面端：旧进程在退出或刷新 Token 时可能会把 Keychain 覆盖回旧账号，建议立即重启桌面端（或使用 --restart）。',
+      ),
+    );
   }
-  console.log('提示: 若当前已有运行中的 agy CLI 会话，请退出并重新启动 agy 以加载新凭证。');
+
+  const runningCliCount = countRunningAgyCliProcesses();
+  if (runningCliCount > 0) {
+    console.log(
+      style.yellow(
+        `⚠ 检测到 ${runningCliCount} 个运行中的 agy CLI 进程，请退出并重新启动这些 agy 会话，避免旧会话刷新 Token 时将 Keychain 覆盖回旧账号。`,
+      ),
+    );
+  } else {
+    console.log('提示: 若当前已有运行中的 agy CLI 会话，请退出并重新启动 agy 以加载新凭证。');
+  }
   return true;
 }
 

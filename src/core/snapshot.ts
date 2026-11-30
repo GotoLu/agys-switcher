@@ -363,7 +363,7 @@ export class AccountManager {
     return meta;
   }
 
-  use(target: string): { switchedTo: AccountMeta; autoBackedUp: boolean } {
+  resolveSwitchTarget(target: string): string {
     const index = this.readIndex();
     const alias = target === '-' ? index.previousAlias : target;
     if (!alias) {
@@ -375,6 +375,13 @@ export class AccountManager {
     if (!fs.existsSync(encFile)) {
       throw new Error(`Account "${alias}" not found. Run "agy-account ls" to see saved accounts.`);
     }
+    return alias;
+  }
+
+  use(target: string): { switchedTo: AccountMeta; autoBackedUp: boolean } {
+    const index = this.readIndex();
+    const alias = this.resolveSwitchTarget(target);
+    const encFile = this.profilePath(alias);
 
     const payload = JSON.parse(fs.readFileSync(encFile, 'utf8')) as EncryptedPayload;
     const snapshot = this.decryptSnapshot(payload);
@@ -436,6 +443,9 @@ export class AccountManager {
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
       fs.writeFileSync(destPath, Buffer.from(file.contentBase64, 'base64'), { mode: 0o600 });
     }
+
+    // Sync cached desktop login username so Antigravity Desktop UI does not keep displaying the old account.
+    syncDesktopLoginUsername(this.paths.desktopAppStorageFile, snapshot.email);
 
     const updatedIndex = this.readIndex();
     if (updatedIndex.activeAlias && updatedIndex.activeAlias !== alias) {
@@ -528,6 +538,30 @@ export class AccountManager {
 }
 
 const GO_KEYRING_PREFIX = 'go-keyring-base64:';
+const DESKTOP_LAST_LOGIN_KEY = 'agy.onboarding.lastLoginUsername';
+
+export function syncDesktopLoginUsername(appStoragePath: string, email: string | null): boolean {
+  if (!fs.existsSync(appStoragePath)) return false;
+  try {
+    const raw = fs.readFileSync(appStoragePath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return false;
+    }
+    if (email) {
+      if (parsed[DESKTOP_LAST_LOGIN_KEY] === email) return false;
+      parsed[DESKTOP_LAST_LOGIN_KEY] = email;
+    } else if (DESKTOP_LAST_LOGIN_KEY in parsed) {
+      delete parsed[DESKTOP_LAST_LOGIN_KEY];
+    } else {
+      return false;
+    }
+    fs.writeFileSync(appStoragePath, JSON.stringify(parsed), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function encodeGoKeyringSecret(oauth: OAuthCredentials): string {
   const expiresIn = Math.max(0, Math.round((oauth.expiryDate - Date.now()) / 1000));

@@ -16,6 +16,7 @@ import {
   AccountManager,
   decodeGoKeyringOAuth,
   encodeGoKeyringSecret,
+  syncDesktopLoginUsername,
 } from '../core/snapshot.js';
 import type { KeychainAdapter, KeychainEntryMeta } from '../types.js';
 import { moveCursor } from '../ui/prompt.js';
@@ -285,6 +286,43 @@ describe('AccountManager', () => {
     // Primary gemini switched to acc2, while plugin entry from acc1 is preserved
     assert.equal(decodeGoKeyringOAuth(keychain.getSecret('gemini', 'antigravity') ?? '')?.email, 'acc2@example.com');
     assert.equal(keychain.getSecret('antigravity.plugins', 'u1/oauth2:gdrive@1'), 'plugin-secret-acc1');
+  });
+
+  it('syncs desktop app_storage lastLoginUsername on use() without losing other UI keys', () => {
+    const { paths, keychain, manager } = setupTestEnv();
+    fs.mkdirSync(path.dirname(paths.desktopAppStorageFile), { recursive: true });
+    fs.writeFileSync(
+      paths.desktopAppStorageFile,
+      JSON.stringify({
+        sidebarWidth: 280,
+        'agy.onboarding.lastLoginUsername': 'old@example.com',
+      }),
+      'utf8',
+    );
+
+    manager.saveOAuthAccount('acc_new', {
+      email: 'new@example.com',
+      accessToken: 'mock-new-token',
+      refreshToken: 'mock-new-refresh',
+      idToken: null,
+      tokenType: 'Bearer',
+      scope: '',
+      expiryDate: Date.now() + 3600_000,
+    });
+
+    assert.equal(manager.resolveSwitchTarget('acc_new'), 'acc_new');
+    assert.throws(() => manager.resolveSwitchTarget('missing'), /not found/);
+
+    manager.use('acc_new');
+    const updated = JSON.parse(fs.readFileSync(paths.desktopAppStorageFile, 'utf8')) as Record<string, unknown>;
+    assert.equal(updated['agy.onboarding.lastLoginUsername'], 'new@example.com');
+    assert.equal(updated.sidebarWidth, 280);
+
+    // Clearing email removes cached username cleanly
+    assert.equal(syncDesktopLoginUsername(paths.desktopAppStorageFile, null), true);
+    const cleared = JSON.parse(fs.readFileSync(paths.desktopAppStorageFile, 'utf8')) as Record<string, unknown>;
+    assert.equal('agy.onboarding.lastLoginUsername' in cleared, false);
+    assert.equal(cleared.sidebarWidth, 280);
   });
 });
 

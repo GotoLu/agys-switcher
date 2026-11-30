@@ -2,6 +2,21 @@
 
 All notable changes to `agys` (`agy-account`) are documented in this file.
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- **账号列表额度重置时间展示**：`agys ls`、`agys quota` 与 `agys use` 交互列表中均统一展示具体本地重置时间与倒计时（当天显示 `HH:mm / 倒计时`，跨天显示 `MM-DD HH:mm / 倒计时`）。
+- **多组模型额度明细展开查看**：`agys quota`（及 `agys ls -d|--detail`、交互式主菜单「查看模型额度明细」）支持树形展开各账号所有模型分组（如 `Gemini Models`、`Claude and GPT models`）的剩余额度与重置时间；`agys quota --brief` 可切换为紧凑摘要模式。
+
+### Improved
+
+- **终端列对齐优化**：引入 ANSI 颜色码与中文字符宽度的可见宽度计算，`agys ls` 与 `agys use` 的别名、邮箱、`[当前]`/`[上次]`、`5h:` 与 `周:` 列自动对齐，并移除额度行尾冗余更新时间。
+
+### Fixed
+
+- **切号后旧进程回写 Keychain 与桌面端登录名残留**：`agys use` 改为先彻底退出 Antigravity Desktop 及 `language_server` 再写入新凭证并重启；切号时同步更新 `app_storage.json` 中的 `agy.onboarding.lastLoginUsername`；新增运行中 `agy` CLI 进程检测与提醒；交互切换列表默认光标停留在 `[当前]` 账号。
+
 ## [0.1.0] - 2026-11-24
 
 ### Added

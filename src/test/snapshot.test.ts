@@ -12,6 +12,7 @@ import {
 } from '../core/oauth.js';
 import { resolveAppPaths } from '../core/paths.js';
 import {
+  QUOTA_USER_AGENT,
   formatPercent,
   formatResetCountdown,
   formatResetDisplay,
@@ -410,6 +411,7 @@ describe('Quota parser & formatters', () => {
     assert.equal(summary.groups[0].displayName, 'Gemini Models');
     assert.equal(summary.groups[1].displayName, 'Claude Models');
     assert.equal(summary.groups[1].buckets[0].remainingFraction, 0.5);
+    assert.match(QUOTA_USER_AGENT, /^antigravity\/hub\/\d+\.\d+\.\d+\s+/);
   });
 });
 

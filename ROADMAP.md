@@ -20,6 +20,7 @@
 
 ## 最近完成
 
+- 2026-12-01 11:21 修复额度查询缺失 `Gemini Models` 分组导致与客户端 UI 额度对不上的问题：`src/core/quota.ts` 将 `retrieveUserQuotaSummary` 请求的 `User-Agent` 从 `antigravity/2.34.0 darwin/arm64` 更新为与 Antigravity Desktop（`language_server --subclient_type hub`）一致的 `antigravity/hub/2.36.0 darwin/arm64`（导出常量 `QUOTA_USER_AGENT`），避免 `daily-cloudcode-pa.googleapis.com` 过滤 `Gemini Models` 分组而回退展示 `Claude and GPT models` 额度，并补充单元测试断言。
 - 2026-11-30 14:13 优化账号列表列对齐并实现多组模型额度明细展开：`src/ui/prompt.ts` 新增 `stripAnsi` / `visibleWidth` / `padVisibleEnd` 实现中文与 ANSI 感知列对齐，`agys ls` / `agys use` 对齐 `email`、`5h:` 与 `周:` 列并移除额度行尾冗余更新时间；`agys quota`（及 `agys ls -d|--detail`、交互式主菜单「查看模型额度明细」）支持树形展开各账号所有模型分组（如 Gemini、Claude/GPT）的剩余额度与重置时间。
 - 2026-11-30 13:54 优化账号列表额度展示，补全具体重置时间与倒计时：`src/core/quota.ts` 新增 `formatResetTime` 与 `formatResetDisplay`（当天显示 `HH:mm`，跨天显示 `MM-DD HH:mm`，并附带倒计时），`agys ls` / `agys quota` 及 `agys use` 交互切换账号列表统一展示 `5h: 72% (18:00 / 2h0m) | 周: 83% (11-26 16:00 / 2d0h)` 格式。
 - 2026-11-30 11:42 修复切号后旧进程回写 Keychain 与桌面端登录名残留问题：`agys use` 改为先彻底退出 Antigravity Desktop 及 `language_server` 再写入新凭证并重启，切号时同步更新 `app_storage.json` 的 `agy.onboarding.lastLoginUsername`，新增运行中 `agy` CLI 进程检测与提醒，并将交互切换列表默认光标改为停在 `[当前]` 账号。
@@ -37,6 +38,7 @@
 
 ## 最近验证
 
+- 2026-12-01 11:21 执行 `npm run typecheck && npm run build && npm test`（5 个测试套件共 14 条用例全部通过）并实机运行 `node dist/cli.js quota`，确认 3 个账号均正确返回 `Gemini Models` 与 `Claude and GPT models` 双分组额度，其中 `xd` 的 Gemini 5h 与周额度及重置时间（`13:49` / `12-04 12:18`）与客户端 UI 完全一致。
 - 2026-11-30 14:13 执行 `npm run typecheck && npm run build && npm test`（5 个测试套件共 14 条用例全部通过）并实机运行 `node dist/cli.js quota`，确认 3 个账号列对齐正常且正确展开 `Gemini Models` 与 `Claude and GPT models` 分组额度及重置时间。
 - 2026-11-30 14:10 实机执行 `node dist/cli.js ls`，3 个已保存账号均实时返回 5 小时与周额度及重置时间（当天 `HH:mm / 倒计时`、跨天 `MM-DD HH:mm / 倒计时`），展示正常。
 - 2026-11-30 13:54 执行 `npm run typecheck && npm run build && npm test`，验证账号列表重置时间格式化（同天/跨天/已到期/非法值）与全量回归，类型检查、编译构建与 5 个测试套件共 12 条测试用例全部通过。

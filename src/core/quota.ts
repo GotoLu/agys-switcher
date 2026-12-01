@@ -27,6 +27,10 @@ const QUOTA_ENDPOINTS = [
   'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
 ];
 
+// Antigravity Desktop (`language_server --subclient_type hub`) sends the `antigravity/hub/<ver>`
+// User-Agent format; omitting `/hub/` causes daily-cloudcode-pa to filter out the Gemini Models group.
+export const QUOTA_USER_AGENT = 'antigravity/hub/2.36.0 darwin/arm64';
+
 export async function refreshOAuthTokenIfNeeded(
   oauth: OAuthCredentials,
 ): Promise<{ oauth: OAuthCredentials; refreshed: boolean }> {
@@ -130,7 +134,7 @@ export async function fetchAccountQuota(accessToken: string): Promise<AccountQuo
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
-          'User-Agent': 'antigravity/2.34.0 darwin/arm64',
+          'User-Agent': QUOTA_USER_AGENT,
         },
         body: '{}',
         signal: controller.signal,

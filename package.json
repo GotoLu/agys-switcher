@@ -1,6 +1,6 @@
 {
   "name": "agy-account",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local multi-account credential snapshot, quota monitor & switcher for Google Antigravity Desktop and agy CLI on macOS",
   "license": "MIT",
   "homepage": "https://github.com/GotoLu/agys-switcher#readme",

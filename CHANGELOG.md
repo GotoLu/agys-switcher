@@ -2,6 +2,12 @@
 
 All notable changes to `agys` (`agy-account`) are documented in this file.
 
+## [0.2.1] - 2026-12-01
+
+### Fixed
+
+- **修复额度查询缺失 `Gemini Models` 分组导致与客户端 UI 额度对不上的问题**：将 `retrieveUserQuotaSummary` 请求的 `User-Agent` 更新为与 Antigravity Desktop（`language_server --subclient_type hub`）一致的 `antigravity/hub/2.36.0 darwin/arm64`，避免 `daily-cloudcode-pa.googleapis.com` 过滤掉 `Gemini Models` 分组而回退显示 `Claude and GPT models` 额度，并补充单元测试校验。
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
